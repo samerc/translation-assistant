@@ -15,6 +15,6 @@
     "url": "git+https://github.com/samerc/translation-assistant.git"
   },
   "devDependencies": {
-    "concurrently": "^10.0.6"
+    "concurrently": "^10.0.7"
   }
 }
