@@ -10,7 +10,8 @@
     1. backs up the database to backups\db (signing in with the weekly server backup's
        MariaDB file, C:\ProgramData\vps-backup\mariadb.cnf; no password anywhere else);
     2. pulls main from GitHub (fast-forward only);
-    3. builds the backend and the frontend in repo\;
+    3. builds the backend and the frontend in repo\ (npm install scripts are not run: this
+       runs as Administrator; bcrypt and sharp ship ready-made Windows binaries);
     4. puts the result in a new folder releases\<date>-<commit>\ (own production
        node_modules, web.config files from deploy\iis\);
     5. stops both app pools, points C:\apps\translation-assistant\current at the new
@@ -49,6 +50,12 @@ function Run([string]$what, [scriptblock]$cmd) {
     & $cmd
     if ($LASTEXITCODE) { Fail "   FAILED: $what (exit $LASTEXITCODE). The live site was not changed." }
 }
+# The pools read the release through the link: they need rights on the link itself too.
+function Grant-Link {
+    & icacls $Current /grant 'IIS AppPool\TranslationAssistant:RX' 'IIS AppPool\TranslationAssistantApi:RX' | Out-Null
+    if ($LASTEXITCODE) { Say '   WARNING: could not give the app pools rights on the current link' Yellow }
+    $global:LASTEXITCODE = 0
+}
 function LiveTarget { if (Test-Path $Current) { (Get-Item $Current).Target | Select-Object -First 1 } }
 
 function Switch-To([string]$release) {
@@ -59,6 +66,7 @@ function Switch-To([string]$release) {
     Start-Sleep 2
     if (Test-Path $Current) { (Get-Item $Current).Delete() }    # removes the link only, never the release
     New-Item -ItemType Junction -Path $Current -Target $release | Out-Null
+    Grant-Link
     Say "   current -> $release"
     foreach ($p in $Pools) { Start-WebAppPool $p }
     Say "   app pools started"
@@ -100,7 +108,6 @@ if ($Rollback) {
 
 if (-not (Test-Path "$Repo\.git")) { Fail "No repo at $Repo (run deploy\server-setup.ps1 first)." }
 if (-not (Test-Path "$Root\config\backend.env")) { Fail "No $Root\config\backend.env (run deploy\server-setup.ps1 first)." }
-if (-not (Select-String -Path "$Root\config\backend.env" -Pattern '^DB_PASSWORD=.+' -Quiet)) { Fail 'DB_PASSWORD is empty in config\backend.env: paste it there first.' }
 
 # --- 1. database backup ----------------------------------------------------------------------
 Say '1. Database backup' Cyan
@@ -145,12 +152,12 @@ if (Test-Path $buildEnv) {
 }
 Push-Location "$Repo\backend"
 try {
-    Run 'backend: npm ci' { npm ci --no-audit --no-fund --loglevel=error }
+    Run 'backend: npm ci' { npm ci --ignore-scripts --no-audit --no-fund --loglevel=error }
     Run 'backend: build' { npm run build --silent }
 } finally { Pop-Location }
 Push-Location "$Repo\frontend"
 try {
-    Run 'frontend: npm ci' { npm ci --no-audit --no-fund --loglevel=error }
+    Run 'frontend: npm ci' { npm ci --ignore-scripts --no-audit --no-fund --loglevel=error }
     Run 'frontend: build' { npm run build }
 } finally { Pop-Location }
 
@@ -167,7 +174,7 @@ function Copy-Tree($from, $to) {
 Copy-Tree "$Repo\backend\dist" "$release\backend\dist"
 Copy-Item "$Repo\backend\package.json", "$Repo\backend\package-lock.json" "$release\backend\"
 Push-Location "$release\backend"
-try { Run 'backend: production dependencies' { npm ci --omit=dev --no-audit --no-fund --loglevel=error } } finally { Pop-Location }
+try { Run 'backend: production dependencies' { npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error } } finally { Pop-Location }
 Copy-Item "$Repo\deploy\iis\web.api.config" "$release\backend\web.config"
 Copy-Tree "$Repo\frontend\.next\standalone\frontend" "$release\frontend"
 Copy-Tree "$Repo\frontend\.next\static" "$release\frontend\.next\static"

@@ -53,6 +53,14 @@ foreach ($m in 'httpPlatformHandler', 'RewriteModule') {
     if ($modules -notcontains $m) { Fail "IIS module $m is missing (HttpPlatformHandler / URL Rewrite)." }
 }
 Say '   HttpPlatformHandler and URL Rewrite are installed'
+# preloadEnabled (the site starting by itself after a restart) needs Application Initialization.
+if ($modules -notcontains 'ApplicationInitializationModule') {
+    Say '   installing IIS Application Initialization (Web-AppInit)'
+    Install-WindowsFeature Web-AppInit | Out-Null
+    $modules = (Get-WebConfiguration -Filter 'system.webServer/globalModules/add').name
+    if ($modules -notcontains 'ApplicationInitializationModule') { Fail 'Application Initialization could not be installed.' }
+}
+Say '   Application Initialization is installed'
 if (-not (Test-Path "$Root\repo\.git")) { Fail "Clone the repo first: git clone https://github.com/samerc/translation-assistant $Root\repo" }
 
 # --- 2. folders and the lock --------------------------------------------------------
@@ -155,6 +163,8 @@ if (-not (Test-Path $current)) {
     New-Item -ItemType Junction -Path $current -Target $ph | Out-Null
     Say "   $current -> placeholder (until the first update)"
 }
+# The pools read the live release through this link: rights on the link itself too.
+Icacls @($current, '/grant', "${web}:RX", "${api}:RX")
 
 # --- 4. the IIS site ---------------------------------------------------------------------
 Say '5. IIS site' Cyan

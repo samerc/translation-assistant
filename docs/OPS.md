@@ -49,7 +49,8 @@ on the server as Administrator; nothing secret goes on a command line or into gi
    ```
 2. **Set up** (folders and rights, app pools, the site and `/api`, the X-Forwarded-For
    permission, `config\backend.env` with a new `JWT_SECRET`, the https binding via
-   `C:\vps-admin\vps_cf_origin.ps1 -UseExisting`):
+   `C:\vps-admin\vps_cf_origin.ps1 -UseExisting`; installs IIS Application
+   Initialization if it's missing, which `preloadEnabled` needs):
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File C:\apps\translation-assistant\repo\deploy\server-setup.ps1
    ```
@@ -61,6 +62,10 @@ on the server as Administrator; nothing secret goes on a command line or into gi
    ```
    It ends with `/api/health/ready 200, /login 200`. The first start of each part can take
    a minute or two (migrations, Defender scanning every file Node loads).
+   **If it gets 502** and the logs in `data\logs\api` / `data\logs\web` show Node started
+   fine, HttpPlatformHandler isn't reaching it on 127.0.0.1: remove the `HOST`
+   (web.api.config) and `HOSTNAME` (web.frontend.config) lines in `deploy\iis\`, push,
+   and update again (the firewall keeps the ports closed from outside either way).
 5. **Check the visitor IP** (next section), then sign in.
 6. **Secrets that were in the restored database** (it came from the old server):
    - change the platform admin's password, and the organization admins' (Settings →
@@ -127,7 +132,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\apps\translation-assistan
 1. dumps the database to `backups\db\` (and stops if it can't);
 2. pulls `main` (fast-forward only; it refuses if `repo\` has local changes);
 3. builds both parts in `repo\` (`NEXT_PUBLIC_API_URL=https://translate.fancyshark.com/api`,
-   plus anything in `config\frontend-build.env`);
+   plus anything in `config\frontend-build.env`). `npm ci --ignore-scripts`: no package's
+   install script runs as Administrator (bcrypt and sharp ship Windows binaries);
 4. puts them in a new `releases\<date>-<commit>\` with production-only `node_modules` and
    the `web.config` files;
 5. stops both app pools, points `current` at the new release, starts them (new migrations
