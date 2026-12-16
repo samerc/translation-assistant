@@ -16,7 +16,7 @@ on the server as Administrator; nothing secret goes on a command line or into gi
   it if it stops, and runs it as its app pool. Both pools are always running and
   preloaded, so the site comes back by itself after the Sunday 04:00 restart. No PM2.
 - The `web.config` files are in git (`deploy/iis/`); they hold no secrets.
-- **Folders** (`C:\apps\translation-assistant`, SYSTEM and Administrators full, nothing for Users):
+- **Folders** (`C:\inetpub\www\translate`, SYSTEM and Administrators full, nothing for Users):
 
   | Folder | What | Extra rights |
   |---|---|---|
@@ -30,7 +30,8 @@ on the server as Administrator; nothing secret goes on a command line or into gi
   | `backups\db\` | the database dump taken before each update (last 10) | none |
   | `deploy-logs\` | a log of each update run | none |
 
-  The weekly server backup (restic, Sundays 03:00) takes `C:\apps`, so uploads and
+  The weekly server backup (restic, Sundays 03:00) takes `C:\inetpub\www`, where all the
+  sites live (it leaves out `node_modules`, `.next`, `tmp` and logs), so uploads and
   settings are in it, and it dumps the database.
 - **Database:** MariaDB on 127.0.0.1:3306, database `translation_assistant`, user
   `translation_user` (password in Bitwarden and in `config\backend.env` only).
@@ -43,22 +44,22 @@ on the server as Administrator; nothing secret goes on a command line or into gi
    the update script backs up the database with it.
 1. **Lock the folder and clone** (PowerShell as Administrator):
    ```powershell
-   New-Item -ItemType Directory -Force C:\apps\translation-assistant | Out-Null
-   icacls C:\apps\translation-assistant /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
-   git clone https://github.com/samerc/translation-assistant C:\apps\translation-assistant\repo
+   New-Item -ItemType Directory -Force C:\inetpub\www\translate | Out-Null
+   icacls C:\inetpub\www\translate /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+   git clone https://github.com/samerc/translation-assistant C:\inetpub\www\translate\repo
    ```
 2. **Set up** (folders and rights, app pools, the site and `/api`, the X-Forwarded-For
    permission, `config\backend.env` with a new `JWT_SECRET`, the https binding via
    `C:\vps-admin\vps_cf_origin.ps1 -UseExisting`; installs IIS Application
    Initialization if it's missing, which `preloadEnabled` needs):
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File C:\apps\translation-assistant\repo\deploy\server-setup.ps1
+   powershell -NoProfile -ExecutionPolicy Bypass -File C:\inetpub\www\translate\repo\deploy\server-setup.ps1
    ```
 3. **Paste the database password** from Bitwarden into `config\backend.env` after
    `DB_PASSWORD=` (Notepad, run as Administrator). Nothing else in it needs editing.
 4. **First update** (backup, build, release, start, health check):
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File C:\apps\translation-assistant\repo\deploy\server-update.ps1
+   powershell -NoProfile -ExecutionPolicy Bypass -File C:\inetpub\www\translate\repo\deploy\server-update.ps1
    ```
    It ends with `/api/health/ready 200, /login 200`. The first start of each part can take
    a minute or two (migrations, Defender scanning every file Node loads).
@@ -100,7 +101,7 @@ or `X-Forwarded-For`. Two parts make the IP trustworthy:
 **Test it** after the first update. A 401 is logged with the IP the app saw:
 ```powershell
 # on the server: the newest backend log
-$log = Get-ChildItem C:\apps\translation-assistant\data\logs\api | Sort-Object LastWriteTime | Select-Object -Last 1
+$log = Get-ChildItem C:\inetpub\www\translate\data\logs\api | Sort-Object LastWriteTime | Select-Object -Last 1
 Select-String -Path $log.FullName -Pattern 'unread-count' | Select-Object -Last 3
 ```
 1. **Through Cloudflare** (from your PC): open
@@ -127,7 +128,7 @@ then gets a 403).
 
 You push to GitHub; Samer runs on the server, as Administrator:
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File C:\apps\translation-assistant\repo\deploy\server-update.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\inetpub\www\translate\repo\deploy\server-update.ps1
 ```
 1. dumps the database to `backups\db\` (and stops if it can't);
 2. pulls `main` (fast-forward only; it refuses if `repo\` has local changes);

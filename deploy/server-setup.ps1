@@ -3,20 +3,20 @@
   adds what's missing and re-applies the rights).
 
   Run in PowerShell "as Administrator", after cloning the repo into
-  C:\apps\translation-assistant\repo (see docs/OPS.md, "Go-live on the new server"):
+  C:\inetpub\www\translate\repo (see docs/OPS.md, "Go-live on the new server"):
 
-      powershell -NoProfile -ExecutionPolicy Bypass -File C:\apps\translation-assistant\repo\deploy\server-setup.ps1
+      powershell -NoProfile -ExecutionPolicy Bypass -File C:\inetpub\www\translate\repo\deploy\server-setup.ps1
 
   What it does:
     1. checks Node, Git, IIS's HttpPlatformHandler and URL Rewrite;
-    2. locks C:\apps\translation-assistant: SYSTEM and Administrators full, nothing
+    2. locks C:\inetpub\www\translate: SYSTEM and Administrators full, nothing
        for anyone else, then exactly these rights:
          IIS AppPool\TranslationAssistant     read  releases\        change  data\logs\web\
          IIS AppPool\TranslationAssistantApi  read  releases\        change  data\uploads\, data\tmp\, data\logs\api\
                                               read  config\backend.env
     3. two app pools (No Managed Code, always running, no periodic recycle, no overlap);
     4. the IIS site "TranslationAssistant" (http on translate.fancyshark.com) with the
-       application /api, both preloaded, pointing at C:\apps\translation-assistant\current
+       application /api, both preloaded, pointing at C:\inetpub\www\translate\current
        (a placeholder page until the first update);
     5. lets the site set X-Forwarded-For (the visitor-IP rule in the web.config files);
     6. config\backend.env from a template with a new random JWT_SECRET (never shown).
@@ -27,7 +27,7 @@
 #>
 #Requires -RunAsAdministrator
 param(
-    [string]$Root = 'C:\apps\translation-assistant',
+    [string]$Root = 'C:\inetpub\www\translate',
     [string]$HostName = 'translate.fancyshark.com',
     [switch]$SkipCertificate
 )

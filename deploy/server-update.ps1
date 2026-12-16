@@ -3,7 +3,7 @@
 
   Run in PowerShell "as Administrator":
 
-      powershell -NoProfile -ExecutionPolicy Bypass -File C:\apps\translation-assistant\repo\deploy\server-update.ps1
+      powershell -NoProfile -ExecutionPolicy Bypass -File C:\inetpub\www\translate\repo\deploy\server-update.ps1
       ... -Rollback     back to the release that was live before the last update (code only)
 
   What it does, stopping at the first problem (the live site is untouched until step 5):
@@ -14,7 +14,7 @@
        runs as Administrator; bcrypt and sharp ship ready-made Windows binaries);
     4. puts the result in a new folder releases\<date>-<commit>\ (own production
        node_modules, web.config files from deploy\iis\);
-    5. stops both app pools, points C:\apps\translation-assistant\current at the new
+    5. stops both app pools, points C:\inetpub\www\translate\current at the new
        release, starts them again (the backend runs any new database migration as it starts);
     6. checks /api/health/ready and the home page through IIS on this machine;
     7. keeps the last 3 releases and the last 10 database backups.
@@ -24,7 +24,7 @@
 param(
     [string]$Branch = 'main',
     [switch]$Rollback,
-    [string]$Root = 'C:\apps\translation-assistant',
+    [string]$Root = 'C:\inetpub\www\translate',
     [string]$HostName = 'translate.fancyshark.com'
 )
 $ErrorActionPreference = 'Stop'

@@ -160,7 +160,7 @@ translation-assistant/
 - Overdue invoice check: single batch `UPDATE` (not N individual saves)
 
 ## File Management
-- **Data folder**: `DATA_DIR` (`common/utils/data-dir.ts`; server `C:\apps\translation-assistant\data`, dev: the working folder) — uploads in `uploads/<tenantId>/<jobs|passports|templates>/` (`tenantDiskStorage()`), exports in `tmp/` (deleted after streaming). Never write elsewhere: the server gives the API's app pool change rights on those folders only
+- **Data folder**: `DATA_DIR` (`common/utils/data-dir.ts`; server `C:\inetpub\www\translate\data`, dev: the working folder) — uploads in `uploads/<tenantId>/<jobs|passports|templates>/` (`tenantDiskStorage()`), exports in `tmp/` (deleted after streaming). Never write elsewhere: the server gives the API's app pool change rights on those folders only
 - Physical files deleted on entity removal (job files, passport copies, templates) — always **after** the DB delete succeeds, never before
 - Linked job files share the original's `filePath`; `unlinkUnreferencedFiles()` (jobs.service) deletes a file only when no `JobFile` row references it any more
 - Export files (PDF/DOCX) deleted from disk after streaming to client
@@ -171,9 +171,9 @@ translation-assistant/
 - Server **SRV25** (Windows Server 2025, rebuilt Dec 2026), `translate.fancyshark.com` behind the **Cloudflare proxy** (Full (strict), `*.fancyshark.com` Origin Certificate). The server rules in `C:\Users\Samer\Documents\coding\vps-admin\DEPLOYING.md` apply; the site's notes: `vps-admin\handoff-translation.md`. **docs/OPS.md** has the go-live, update, rollback and IP-test steps
 - **Deploys from GitHub**: you push to `main`; Samer runs `deploy\server-update.ps1` on the server as Administrator (database dump first, pull, build in `repo\`, new `releases\<date>-<commit>\`, switch the `current` link, health check; `-Rollback`). No deploy key, no SSH, no PM2. `deploy\server-setup.ps1` is the one-time setup (folders + rights, app pools, site, `config\backend.env`)
 - **IIS + HttpPlatformHandler** runs both parts (`deploy/iis/web.frontend.config` → site root, Next standalone `server.js`, pool `TranslationAssistant`; `web.api.config` → application `/api`, `dist/src/main.js`, pool `TranslationAssistantApi`); always running + preloaded (Sunday 04:00 restarts). Ports come from `HTTP_PLATFORM_PORT`; the backend listens on `HOST=127.0.0.1`
-- Backend settings in `C:\apps\translation-assistant\config\backend.env`, read through **`ENV_FILE`** (outside the web folders; secrets never in web.config, git or a command line — command lines are logged on the server). Frontend build settings (`NEXT_PUBLIC_*`) in `config\frontend-build.env`
+- Backend settings in `C:\inetpub\www\translate\config\backend.env`, read through **`ENV_FILE`** (outside the web folders; secrets never in web.config, git or a command line — command lines are logged on the server). Frontend build settings (`NEXT_PUBLIC_*`) in `config\frontend-build.env`
 - **Visitor IP**: the web.config rule **replaces** `X-Forwarded-For` with `REMOTE_ADDR`; `TRUST_CLOUDFLARE=true` then trusts `CF-Connecting-IP` only from Cloudflare's ranges (`common/utils/client-ip.ts`), else the connection address — the origin also answers directly, so never trust a client-sent header otherwise
-- Backups: the update script dumps the database to `backups\db` before each update (MariaDB login from `C:\ProgramData\vps-backup\mariadb.cnf`); the weekly server backup (restic) takes `C:\apps` + every database
+- Backups: the update script dumps the database to `backups\db` before each update (MariaDB login from `C:\ProgramData\vps-backup\mariadb.cnf`); the weekly server backup (restic) takes `C:\inetpub\www` + every database
 
 ## Conventions
 - **Lint is clean** (backend 0/0, frontend 0 errors) — keep it that way: `npm run lint` in each app. Backend tests relax `no-unsafe-*` (supertest bodies are `any`).

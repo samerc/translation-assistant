@@ -2,7 +2,7 @@ import { isAbsolute, join, resolve } from 'path';
 
 /**
  * Where the app keeps files it writes: `DATA_DIR` (on the server
- * C:\apps\translation-assistant\data, outside the code, writable by the site's
+ * C:\inetpub\www\translate\data, outside the code, writable by the site's
  * app pool only), else the working folder (development).
  *   <data>/uploads/<tenantId>/<jobs|passports|templates>/  uploaded files
  *   <data>/tmp/                                           exports, deleted after streaming
