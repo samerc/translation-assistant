@@ -26,6 +26,7 @@ import {
   formatDateOnly,
   formatMoney,
 } from '../../common/utils/display-format.js';
+import { tmpDir } from '../../common/utils/data-dir.js';
 
 interface InvoiceBranding {
   businessName: string;
@@ -156,7 +157,7 @@ export class InvoiceExportService {
   }
 
   private ensureExportDir(): string {
-    const dir = join(process.cwd(), 'exports', 'invoices');
+    const dir = tmpDir('invoices');
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
     return dir;
   }

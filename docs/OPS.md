@@ -1,246 +1,195 @@
-# Operations & Handoff Checklist
+# Operations: Translation Assistant on SRV25
 
-Ops hardening added on the `ops-hardening` branch: health checks, CI/CD, DB backups,
-Sentry, plus the email + migration-cutover runbooks. This file lists the **manual
-config steps** that need real credentials / a maintenance window — the code is in
-place and no-ops safely until these are done.
+How the site runs on the rebuilt server (Dec 2026), how to put it live, update it and
+check it. The server rules in `vps-admin\DEPLOYING.md` apply: Samer runs the scripts
+on the server as Administrator; nothing secret goes on a command line or into git.
 
----
+## How it runs
 
-## 00. Multi-tenancy deploy (feat/multi-tenancy): fresh production database
+- **IIS site `TranslationAssistant`** (translate.fancyshark.com, behind the Cloudflare
+  proxy, Full (strict), `*.fancyshark.com` Cloudflare Origin Certificate):
+  - the site root is the **frontend** (Next.js standalone `server.js`), app pool
+    `TranslationAssistant`;
+  - the application **`/api`** is the **backend** (NestJS `dist\src\main.js`), app pool
+    `TranslationAssistantApi`.
+- **HttpPlatformHandler** starts each Node process, gives it a port (`PORT`), restarts
+  it if it stops, and runs it as its app pool. Both pools are always running and
+  preloaded, so the site comes back by itself after the Sunday 04:00 restart. No PM2.
+- The `web.config` files are in git (`deploy/iis/`); they hold no secrets.
+- **Folders** (`C:\inetpub\www\translate`, SYSTEM and Administrators full, nothing for Users):
 
-Prod had no real data, so this release starts from an **empty database**: the
-migrations build the whole schema and the seed creates the platform admin.
-Takes ~15 minutes.
+  | Folder | What | Extra rights |
+  |---|---|---|
+  | `repo\` | the git clone; builds happen here | none |
+  | `releases\<date>-<commit>\` | one built copy per update (frontend + backend) | both pools read; frontend pool changes its own `frontend\.next` (Next's page cache) |
+  | `current` | link to the live release (IIS points here) | |
+  | `config\backend.env` | the backend settings and secrets (`ENV_FILE`) | API pool reads |
+  | `config\frontend-build.env` | optional `NEXT_PUBLIC_*` build settings (not secret) | none |
+  | `data\uploads\`, `data\tmp\` | uploaded files per organization; exports (deleted after download) | API pool changes |
+  | `data\logs\api\`, `data\logs\web\` | Node's output (HttpPlatformHandler `stdoutLogFile`) | its own pool changes |
+  | `backups\db\` | the database dump taken before each update (last 10) | none |
+  | `deploy-logs\` | a log of each update run | none |
 
-1. **Cloudflare Turnstile** (bot check on the public sign-up page): Cloudflare
-   dashboard → Turnstile → Add widget → hostname `translate.fancyshark.com`, mode
-   Managed. Note the **site key** and **secret key**.
-2. **Back up** what's there (it's empty, but keep the habit):
-   `set DB_BACKUP_PASSWORD=...&& powershell -File C:\apps\translation-assistant\scripts\backup-db.ps1`
-3. **Ecosystem env** (`C:\apps\translation-assistant\ecosystem.config.cjs`, `ta-backend` env):
-   - `ADMIN_INITIAL_EMAIL: '<your real email>'` — the platform admin (a real mailbox,
-     so password reset works)
-   - `ADMIN_INITIAL_PASSWORD: '<a strong password>'` — used once, on first boot;
-     remove it from the file after you've logged in
-   - `TURNSTILE_SITE_KEY: '...'`, `TURNSTILE_SECRET_KEY: '...'`
-   - keep `DB_SYNCHRONIZE: 'false'` and `TRUST_CLOUDFLARE: 'true'`
-4. **Fresh database** (MariaDB keeps the user's grants on the database name):
-   ```sql
-   DROP DATABASE translation_assistant;
-   CREATE DATABASE translation_assistant CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+  The weekly server backup (restic, Sundays 03:00) takes `C:\inetpub\www`, where all the
+  sites live (it leaves out `node_modules`, `.next`, `tmp` and logs), so uploads and
+  settings are in it, and it dumps the database.
+- **Database:** MariaDB on 127.0.0.1:3306, database `translation_assistant`, user
+  `translation_user` (password in Bitwarden and in `config\backend.env` only).
+  Migrations run when the backend starts (`DB_SYNCHRONIZE=false`).
+
+## Go-live on the new server (once)
+
+0. **Before:** sign in to GitHub on the server (the old tokens count as exposed).
+   `C:\ProgramData\vps-backup\mariadb.cnf` must exist (`vps_backup.ps1 -Setup` made it):
+   the update script backs up the database with it.
+1. **Lock the folder and clone** (PowerShell as Administrator):
+   ```powershell
+   New-Item -ItemType Directory -Force C:\inetpub\www\translate | Out-Null
+   icacls C:\inetpub\www\translate /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+   git clone https://github.com/samerc/translation-assistant C:\inetpub\www\translate\repo
    ```
-   and empty `C:\apps\translation-assistant\backend\uploads` (uploads are now kept
-   per organization under `uploads\<organization id>\`).
-5. **Legal pages**: the sign-up page links to `/terms` and `/privacy` (drafts —
-   review the text in `frontend/src/app/(auth)/terms|privacy/page.tsx`). Set who runs
-   the service and a contact address at frontend build time:
-   `NEXT_PUBLIC_LEGAL_OPERATOR="..." NEXT_PUBLIC_LEGAL_CONTACT="you@example.com" npm run deploy`
-   (`deploy.sh` passes the environment through to `next build`).
-6. **Deploy** (`SKIP_BACKUP=1 npm run deploy` until the nightly backup env is set),
-   then on the server `pm2 delete ta-backend` + `pm2 start ecosystem.config.cjs --only ta-backend`
-   + `pm2 save` (PM2 caches env). Boot runs all 7 migrations and seeds the platform
-   admin, global languages and labels — check the log for `Seeded platform admin`.
-7. **First steps**: log in with `ADMIN_INITIAL_EMAIL` → you land on **Organizations**.
-   Settings → Email & Sign-ups: confirm SMTP (re-enter the Mailgun details: the
-   database is new) and send a test email. Then **New organization** for your wife's
-   office with her email — she gets the invite and sets her password. Remove
-   `ADMIN_INITIAL_PASSWORD` from the ecosystem file.
-8. **Sign-ups**: open by default (Settings → Email & Sign-ups → Close sign-ups to turn
-   off). New sign-ups confirm their email, then appear under Organizations →
-   Waiting; approve or reject. Unconfirmed ones are deleted after 7 days.
-
----
-
-## 0. Go-live deploy (fix/golive-blockers): do these in order
-
-This release also moves prod from `synchronize` to migrations. Do it in a quiet
-moment; it takes ~15 minutes.
-
-1. **Back up** (DB + uploads): set up section 4 first, then run
-   `schtasks /Run /TN "TA Backup"` and check `db-backups\backup.log`.
-2. **Duplicate assignments check** (informational; the migration removes them,
-   keeping the least-privileged row):
-   ```sql
-   SELECT job_id, user_id, COUNT(*) FROM job_users GROUP BY job_id, user_id HAVING COUNT(*) > 1;
+2. **Set up** (folders and rights, app pools, the site and `/api`, the X-Forwarded-For
+   permission, `config\backend.env` with a new `JWT_SECRET`, the https binding via
+   `C:\vps-admin\vps_cf_origin.ps1 -UseExisting`; installs IIS Application
+   Initialization if it's missing, which `preloadEnabled` needs):
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File C:\inetpub\www\translate\repo\deploy\server-setup.ps1
    ```
-3. **Earlier data steps.** Both are idempotent and harmless to re-run:
-   - `INVOICE_PAYMENTS_BACKFILL` from `backend/src/migrations/1793015124357-InvoicePayments.ts`
-   - the `up()` SQL of `backend/src/migrations/1793100000000-TranslatorSettingsRead.ts`
-4. **Stamp the migrations prod already has via synchronize** (section 5).
-5. **Edit the ecosystem env** (`C:\apps\translation-assistant\ecosystem.config.cjs`,
-   `ta-backend`):
-   - `DB_SYNCHRONIZE: 'false'`
-   - `TRUST_CLOUDFLARE: 'true'` (section 6)
-6. **Deploy:** `npm run deploy` (it now takes a backup first and aborts if that fails).
-   Then on the server: `pm2 delete ta-backend` + `pm2 start ecosystem.config.cjs --only ta-backend`
-   + `pm2 save` (PM2 caches env, so `restart` won't pick up step 5).
-   On boot, `GoLiveFixes1793300000000` runs: missing columns (idempotent), job_users
-   dedupe + unique index, filter indexes, refresh-reuse column, Translator templates
-   read-only.
-7. **Check:** `SELECT name FROM migrations;` lists 6 rows; log in; open **Settings →
-   Security → Active Sessions**: the IP must be **your**
-   public IP, not a `162.158.x` / `172.6x.x` / `104.x` Cloudflare address or 127.0.0.1.
-   If it shows a Cloudflare IP, ARR isn't adding `X-Forwarded-For`: IIS Manager →
-   server → Application Request Routing Cache → Server Proxy Settings → tick
-   "Preserve client IP in the following header: X-Forwarded-For".
+3. **Paste the database password** from Bitwarden into `config\backend.env` after
+   `DB_PASSWORD=` (Notepad, run as Administrator). Nothing else in it needs editing.
+4. **First update** (backup, build, release, start, health check):
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File C:\inetpub\www\translate\repo\deploy\server-update.ps1
+   ```
+   It ends with `/api/health/ready 200, /login 200`. The first start of each part can take
+   a minute or two (migrations, Defender scanning every file Node loads).
+   **If it gets 502** and the logs in `data\logs\api` / `data\logs\web` show Node started
+   fine, HttpPlatformHandler isn't reaching it on 127.0.0.1: remove the `HOST`
+   (web.api.config) and `HOSTNAME` (web.frontend.config) lines in `deploy\iis\`, push,
+   and update again (the firewall keeps the ports closed from outside either way).
+5. **Check the visitor IP** (next section), then sign in.
+6. **Secrets that were in the restored database** (it came from the old server):
+   - change the platform admin's password, and the organization admins' (Settings →
+     Security; or Team → Reset password);
+   - **Mailgun:** make a new SMTP password, delete the old one, enter the new one in
+     Settings → Email & Sign-ups, and send a test email;
+   - Google Translate keys and Turnstile: none are set; if one is added later, make a
+     new one (never the old server's);
+   - sessions from the old server no longer work (new `JWT_SECRET`); to clear them too:
+     ```powershell
+     $bin = Split-Path ((Get-CimInstance Win32_Service | ? PathName -match 'mariadbd|mysqld').PathName -replace '^"([^"]+)".*','$1')
+     & "$bin\mariadb.exe" --defaults-extra-file=C:\ProgramData\vps-backup\mariadb.cnf translation_assistant -e "DELETE FROM sessions"
+     ```
+   - files: the restored rows of the old test data (Word templates, passport copies, job
+     files) point at the old server's folders, which are gone; re-upload or delete them.
+7. **Then:** `C:\vps-admin\vps_warmup.ps1 -Install` (the start-up warm-up includes the
+   site) and `C:\vps-admin\cert_check.ps1`.
 
-Rollback: restore the step-1 backup and redeploy the previous build with
-`DB_SYNCHRONIZE: 'true'`.
+## The visitor's IP
 
----
+The origin also answers directly on 80/443, so a client could send any `CF-Connecting-IP`
+or `X-Forwarded-For`. Two parts make the IP trustworthy:
 
-## 1. Email (SMTP) — makes password reset & invites actually send
+1. **IIS** (a URL Rewrite rule in both `web.config` files) **replaces** `X-Forwarded-For`
+   with the connection's real address (`REMOTE_ADDR`). Nothing the client sent survives.
+   The site must allow that server variable (`server-setup.ps1` does it).
+2. **The backend** (`TRUST_CLOUDFLARE=true`, `common/utils/client-ip.ts`) uses
+   `CF-Connecting-IP` only when that address is one of Cloudflare's ranges; otherwise the
+   connection's own address is the visitor. Rate limits, lock-outs, sessions and the
+   activity log all use the result.
 
-The code is ready (`MailService`, Settings → Email tab, `POST /api/mail/test`). In
-production, reset/invite links are built from `appBaseUrl` → falls back to
-`CORS_ORIGIN` (`https://translate.fancyshark.com`), so links resolve correctly.
-
-**Do this:** log in as admin → **Settings → Email** → enter your provider's SMTP
-host / port / user / pass / from address → **Save** → **Send test email**.
-(SendGrid, Mailgun, Amazon SES, or your host's SMTP all work.)
-
-- **Mailgun:** host `smtp.mailgun.org` (EU region: `smtp.eu.mailgun.org`), port `587`,
-  secure off (STARTTLS), user = the domain's SMTP login (Sending → Domain settings →
-  SMTP credentials), from e.g. `Translation Assistant <noreply@mg.fancyshark.com>`.
-  Verify the sending domain first (SPF + DKIM DNS records, in Cloudflare DNS, set
-  to **DNS only**, grey cloud) or mail lands in spam.
-- If email ever breaks, an admin can still unlock a user: **Settings → Users →
-  Reset password** gives a one-time temporary password (user must change it).
-- Until this is set, `forgot-password` returns a generic message but sends nothing —
-  i.e. password reset does not work in prod.
-- Alternatively set env vars in the server ecosystem (`SMTP_HOST`, `SMTP_PORT`,
-  `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `APP_BASE_URL`) — these
-  override the Settings values.
-
-## 2. Sentry — error tracking (env-gated, no-op without a DSN)
-
-Wired on both sides; nothing is sent until a DSN is configured.
-
-**Do this:**
-1. Create a Sentry project (one for Node, one for Browser, or reuse one DSN).
-2. Backend: add `SENTRY_DSN` to the server ecosystem `env` block for `ta-backend`,
-   then `pm2 delete ta-backend & pm2 start ecosystem.config.cjs --only ta-backend & pm2 save`.
-3. Frontend: set `NEXT_PUBLIC_SENTRY_DSN` at **build time** (it's baked into the
-   client bundle), then rebuild + redeploy the frontend.
-
-## 3. CI/CD (GitHub Actions)
-
-- **CI** (`.github/workflows/ci.yml`) runs automatically on PRs and pushes to `main`
-  (backend build + unit + security e2e; frontend build). No setup needed.
-- **Dependabot** (`.github/dependabot.yml`) opens weekly grouped minor/patch PRs per
-  app and individual PRs for majors. Also enable **Settings → Code security →
-  Dependabot alerts + security updates** so vulnerability fixes arrive immediately.
-- **Deploy** (`.github/workflows/deploy.yml`) is **manual** (Actions tab → "Deploy
-  (manual)" → Run workflow). Add these repo secrets first
-  (**Settings → Secrets and variables → Actions**):
-  - `DEPLOY_HOST` = `144.91.89.20`
-  - `DEPLOY_USER` = `samer`
-  - `DEPLOY_SSH_KEY` = a private key whose public half is in the server's
-    `authorized_keys` (generate a dedicated deploy keypair; don't reuse a personal key).
-- The deploy job uses `pm2 restart` (code only). **If you changed the ecosystem env
-  block, deploy won't reload it** — do a manual `pm2 delete` + `pm2 start` for env changes.
-- **Always delete `frontend\.next\standalone` (and `backend\dist`) before extracting a new
-  build** — `deploy.sh` and the workflow do this. Next.js 16 writes a runtime page cache to
-  `.next\standalone\frontend\.next\server\route-cache\`; extracting over the old folder
-  leaves it in place and the server keeps serving the **previous build's HTML** (old CSS
-  hashes) even after a restart.
-
-## 4. Automated backups (DB + uploads, off-site)
-
-`scripts/backup-db.ps1` dumps the DB **and** zips `backend\uploads` (passport copies,
-job files, Word templates, which the DB only points to), copies both off-site if
-`BACKUP_OFFSITE_DIR` is set, rotates (14 days), and logs to `db-backups\backup.log`.
-`npm run deploy` runs it before every deploy.
-
-**Do this once, on the server, in an elevated PowerShell:**
-
+**Test it** after the first update. A 401 is logged with the IP the app saw:
 ```powershell
-Copy-Item <repo>\scripts\backup-db.ps1 C:\apps\translation-assistant\scripts\backup-db.ps1
-[Environment]::SetEnvironmentVariable('DB_BACKUP_PASSWORD', '<db password>', 'Machine')
-[Environment]::SetEnvironmentVariable('BACKUP_OFFSITE_DIR', '<off-site folder>', 'Machine')
-schtasks /Create /TN "TA Backup" /SC DAILY /ST 03:00 /RU SYSTEM /RL HIGHEST /TR "powershell -NoProfile -ExecutionPolicy Bypass -File C:\apps\translation-assistant\scripts\backup-db.ps1"
-schtasks /Run /TN "TA Backup"
-Get-Content C:\apps\translation-assistant\db-backups\backup.log -Tail 5
+# on the server: the newest backend log
+$log = Get-ChildItem C:\inetpub\www\translate\data\logs\api | Sort-Object LastWriteTime | Select-Object -Last 1
+Select-String -Path $log.FullName -Pattern 'unread-count' | Select-Object -Last 3
 ```
+1. **Through Cloudflare** (from your PC): open
+   `https://translate.fancyshark.com/api/notifications/unread-count` in the browser (it
+   answers 401). The log line must show **your public IP** (the `ip=` line of
+   `https://translate.fancyshark.com/cdn-cgi/trace`), not a Cloudflare address or 127.0.0.1.
+2. **Straight to the server, with fake headers** (from your PC):
+   ```
+   curl.exe -sk --resolve translate.fancyshark.com:443:144.91.89.20 -H "CF-Connecting-IP: 6.6.6.6" -H "X-Forwarded-For: 173.245.48.1" https://translate.fancyshark.com/api/notifications/unread-count
+   ```
+   The log line must show **your public IP again**, never 6.6.6.6 or 173.245.48.1.
+3. **From the server itself:** `vps_warmup.ps1 -Run` or the update's health check shows
+   `ip=127.0.0.1`.
 
-- **Off-site** = anything not on this server: a folder synced by OneDrive/Google
-  Drive/Dropbox, a NAS share, or an rclone-mounted S3/B2 bucket. The task runs as
-  SYSTEM, so a network share needs access for the computer account (or run the task
-  as a user with `/RU <user> /RP`).
-- Restart the `sshd` service once after setting the machine variables so the
-  pre-deploy backup (run over SSH) sees them.
-- **Test a restore once** into a scratch database (see the end of the script).
+If test 1 shows 127.0.0.1 for everyone, the rewrite rule doesn't reach the app: check that
+`HTTP_X_FORWARDED_FOR` is allowed for the site (IIS Manager → site → URL Rewrite → View
+Server Variables) and run `server-setup.ps1` again.
 
-## 5. Migration cutover (get prod off `DB_SYNCHRONIZE=true`)
+Optional, stricter: `scripts/iis-cloudflare-only.ps1 -SiteName TranslationAssistant`
+refuses every direct connection that isn't from Cloudflare or the server itself (test 2
+then gets a 403).
 
-**Why:** `synchronize` auto-alters the schema on boot and can drop or alter data when
-an entity changes. Migrations make schema changes explicit and reviewable. Since
-`GoLiveFixes1793300000000` the migrations build the full schema (checked: a fresh
-DB from migrations alone boots, and `migration:generate` finds no drift).
+## Updating
 
-**Stamp** the migrations whose effect prod already has (synchronize created the
-schema; the data steps are re-run in section 0 step 3), so they are not run again.
-`GoLiveFixes` is **not** stamped: it is idempotent and must run.
-
-```sql
-CREATE TABLE IF NOT EXISTS `migrations` (
-  `id` int NOT NULL AUTO_INCREMENT, `timestamp` bigint NOT NULL,
-  `name` varchar(255) NOT NULL, PRIMARY KEY (`id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-INSERT INTO `migrations` (`timestamp`, `name`) VALUES
-  (1783760966727, 'InitialBaseline1783760966727'),
-  (1793004815347, 'TypeormV1JoinTableFk1793004815347'),
-  (1793015124357, 'InvoicePayments1793015124357'),
-  (1793100000000, 'TranslatorSettingsRead1793100000000'),
-  (1793200000000, 'ClientCreatorTranslateKey1793200000000');
+You push to GitHub; Samer runs on the server, as Administrator:
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\inetpub\www\translate\repo\deploy\server-update.ps1
 ```
+1. dumps the database to `backups\db\` (and stops if it can't);
+2. pulls `main` (fast-forward only; it refuses if `repo\` has local changes);
+3. builds both parts in `repo\` (`NEXT_PUBLIC_API_URL=https://translate.fancyshark.com/api`,
+   plus anything in `config\frontend-build.env`). `npm ci --ignore-scripts`: no package's
+   install script runs as Administrator (bcrypt and sharp ship Windows binaries);
+4. puts them in a new `releases\<date>-<commit>\` with production-only `node_modules` and
+   the `web.config` files;
+5. stops both app pools, points `current` at the new release, starts them (new migrations
+   run as the backend starts);
+6. checks `/api/health/ready` and `/login` through IIS on the server;
+7. keeps the last 3 releases.
 
-Then `DB_SYNCHRONIZE: 'false'` and deploy (section 0). From then on every schema
-change is a new migration file (`npm run migration:generate -- src/migrations/Name`),
-applied automatically on boot.
+Until step 5 the live site is untouched: a failed pull or build changes nothing.
+**Rollback** (code only): `server-update.ps1 -Rollback` points `current` back at the
+previous release. A migration the newer release ran stays; if it has to go, restore the
+dump from `backups\db\` (`mariadb.exe --defaults-extra-file=... < file.sql`).
 
-## 6. Cloudflare + origin (translate.fancyshark.com only)
+Settings changes (`config\backend.env`): recycle the API's app pool
+(`Restart-WebAppPool TranslationAssistantApi`). Build settings
+(`config\frontend-build.env`): run an update.
 
-Prod is proxied by Cloudflare. Configure it **per hostname** so other sites on the
-server and other fancyshark.com subdomains are unaffected.
+## Email (SMTP)
 
-1. **Origin certificate:** Cloudflare → SSL/TLS → Origin Server → Create certificate.
-   The default hostnames (`*.fancyshark.com`, `fancyshark.com`), RSA 2048 and 15 years
-   are fine; the wildcard can be reused by other proxied subdomains on this server.
-   Key format **PEM**; save the certificate as `origin.pem` and the private key as
-   `origin.key` **before closing the page** (the key is shown only once). IIS needs a
-   PFX: `openssl pkcs12 -export -out fancyshark-origin.pfx -inkey origin.key -in origin.pem`
-   (Git Bash has openssl; set an export password). Then delete `origin.key`.
-   On the server: IIS Manager → server node → Server Certificates → Import → the PFX
-   (store: Web Hosting). Add an **https** binding on 443 to the Translation Assistant
-   site with **host name `translate.fancyshark.com`, "Require Server Name Indication"
-   ticked**, certificate = the imported one. SNI keeps it from touching other sites.
-2. **Encrypt Cloudflare → origin:** Rules → Configuration Rules → Create rule:
-   hostname equals `translate.fancyshark.com` → SSL: **Full (strict)**. (Changing the
-   zone-wide SSL mode instead would apply to every subdomain.)
-3. **Force HTTPS for visitors:** SSL/TLS → Edge Certificates → **Always Use HTTPS**
-   is zone-wide but only redirects visitors at Cloudflare's edge, so it only matters
-   for proxied (orange-cloud) hostnames. If some other proxied subdomain must stay on
-   http, use a Redirect Rule for just this hostname instead.
-4. **Stop direct-to-origin access** for this site only: in IIS, remove any binding of
-   the site that has no host name (that's what answers `http://144.91.89.20`), and
-   under the site's **IP Address and Domain Restrictions** allow only Cloudflare's
-   ranges (cloudflare.com/ips) plus 127.0.0.1, with "Access for unspecified clients:
-   Deny". Don't firewall the whole server unless every site on it is behind Cloudflare.
-5. `TRUST_CLOUDFLARE: 'true'` in the backend env: the app then uses `CF-Connecting-IP`
-   for rate limits, lockouts and the sessions list, but only on requests that really
-   came through Cloudflare (`common/utils/client-ip.ts`).
+Password reset, invites and reminders need it. Settings → Email & Sign-ups (platform
+admin): host / port / user / password / from → Save → Send test email.
+- **Mailgun:** host `smtp.mailgun.org` (EU: `smtp.eu.mailgun.org`), port 587, secure
+  off (STARTTLS), user = the domain's SMTP login, from e.g.
+  `Translation Assistant <noreply@mg.fancyshark.com>`. The sending domain's SPF and DKIM
+  records stay **DNS only** (grey cloud) in Cloudflare.
+- Links in emails use `APP_BASE_URL` (`https://translate.fancyshark.com`).
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` in
+  `config\backend.env` would override the Settings values (not used).
+- Without email, an admin can still unlock someone: Team → Reset password (one-time
+  temporary password).
 
----
+## Sentry (off until a DSN is set)
 
-## Quick reference — server facts
+- Backend: `SENTRY_DSN=` in `config\backend.env`, then recycle the API pool.
+- Frontend: `NEXT_PUBLIC_SENTRY_DSN=` in `config\frontend-build.env`, then run an update
+  (it's baked into the build).
 
-- Host `144.91.89.20`, SSH (key-based) as `samer`, shell is **cmd.exe**.
-- **Node ≥ 22.12 required** (NestJS 12 is ESM-only; the CJS backend loads it via
-  native `require(esm)`, which older Node lacks). Check with `node -v` before deploying.
-- PM2 apps: `ta-backend` (3005), `ta-frontend` (3080). **Never touch `mj-wedding`.**
-- Env lives **inline** in `C:\apps\translation-assistant\ecosystem.config.cjs` (not a
-  `.env`). PM2 caches it → env changes need `pm2 delete` + `pm2 start`, not `restart`.
-- MariaDB 11.4 on port `33777`; binaries in `C:\Program Files\MariaDB 11.4\bin`.
-- Health probes: `GET /api/health` (liveness), `GET /api/health/ready` (DB check).
+## Cloudflare
+
+- DNS: `translate` proxied (orange cloud). SSL/TLS: **Full (strict)** for this hostname,
+  with the `*.fancyshark.com` Cloudflare Origin Certificate on the https binding (SNI).
+- **Always Use HTTPS** at Cloudflare; IIS also redirects http → https.
+
+## CI
+
+- `.github/workflows/ci.yml` runs on PRs and pushes to `main`: backend build, unit and
+  security tests; the cross-tenant suite against MariaDB; the frontend build.
+- Dependabot opens weekly grouped minor/patch PRs and separate majors.
+
+## Quick reference
+
+- Server **SRV25**, Tailscale `100.125.121.13`; RDP and SSH only over Tailscale.
+- **Node** `C:\Program Files\nodejs\node.exe` (≥ 22.12; the server has 26.x). The
+  web.config files point at that path.
+- Health: `GET /api/health` (alive), `GET /api/health/ready` (database too).
+- Logs: `data\logs\api\`, `data\logs\web\` (Node output), `deploy-logs\` (updates).
+- Restart one part: `Restart-WebAppPool TranslationAssistantApi` (backend) or
+  `Restart-WebAppPool TranslationAssistant` (frontend).
+- Command lines are logged on this server: never put a password or token on one.

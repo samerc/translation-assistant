@@ -37,6 +37,9 @@ import { AuditModule } from './modules/audit/audit.module.js';
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
+      // On the server the settings file sits outside the web folders (ENV_FILE,
+      // set in the API's web.config); in development, backend/.env.
+      envFilePath: process.env.ENV_FILE || '.env',
       load: [appConfig],
     }),
     TypeOrmModule.forRoot(databaseConfig()),

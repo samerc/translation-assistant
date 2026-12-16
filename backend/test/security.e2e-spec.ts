@@ -24,9 +24,12 @@ import { UploadCleanupInterceptor } from '../src/common/interceptors/upload-clea
 import * as bcrypt from 'bcrypt';
 import {
   cloudflareClientIp,
+  cloudflareClientIpMiddleware,
   isCloudflareIp,
   normalizeIp,
 } from '../src/common/utils/client-ip.js';
+import express from 'express';
+import request from 'supertest';
 import { likeContains } from '../src/common/utils/like.js';
 import { AuthService } from '../src/modules/auth/auth.service.js';
 import { JwtStrategy } from '../src/modules/auth/strategies/jwt.strategy.js';
@@ -771,7 +774,7 @@ describe('Invoice create — IDOR guard on linked jobs', () => {
           issueDate: '2026-07-30',
           dueDate: '2026-08-30',
           items: [{ jobId: 'J', description: 'x', quantity: 1, unitPrice: 1 }],
-        } as any,
+        },
         T_USER,
       ),
     ).rejects.toThrow(ForbiddenException);
@@ -1095,7 +1098,7 @@ describe('Data integrity (Batch B)', () => {
       svc.saveFieldValues('doc-1', [
         { templateFieldId: 'f-own', value: 'a' },
         { templateFieldId: 'f-foreign', value: 'b' },
-      ] as any),
+      ]),
     ).rejects.toThrow(BadRequestException);
     expect(transaction).not.toHaveBeenCalled();
   });
@@ -1183,9 +1186,9 @@ describe('Data integrity (Batch B)', () => {
     jest
       .spyOn(svc, 'findOne')
       .mockResolvedValue({ status: 'draft', items: [] } as any);
-    await expect(
-      svc.update('inv-1', { items: [] } as any, T_ADMIN),
-    ).rejects.toThrow(BadRequestException);
+    await expect(svc.update('inv-1', { items: [] }, T_ADMIN)).rejects.toThrow(
+      BadRequestException,
+    );
   });
 });
 
@@ -1328,6 +1331,61 @@ describe('Search LIKE escaping (like.ts)', () => {
   it('matches %, _ and backslash literally', () => {
     expect(likeContains('50%_off')).toBe('%50\\%\\_off%');
     expect(likeContains('a\\b')).toBe('%a\\\\b%');
+  });
+});
+
+describe('Client IP on the server (IIS + HttpPlatformHandler)', () => {
+  // As in main.ts: trust the local proxy, then the Cloudflare middleware. IIS's
+  // rule REPLACES X-Forwarded-For with the connection's own address (REMOTE_ADDR),
+  // so the app gets exactly one hop it can trust. supertest connects over
+  // loopback, like HttpPlatformHandler.
+  const app = express();
+  app.set('trust proxy', 'loopback');
+  app.use(cloudflareClientIpMiddleware);
+  app.get('/ip', (req, res) => {
+    res.json({ ip: req.ip });
+  });
+  const ipFor = async (headers: Record<string, string>) =>
+    (await request(app).get('/ip').set(headers)).body.ip as string;
+
+  it('through Cloudflare: the visitor from CF-Connecting-IP', async () => {
+    expect(
+      await ipFor({
+        'x-forwarded-for': '162.158.10.20',
+        'cf-connecting-ip': '198.51.100.7',
+      }),
+    ).toBe('198.51.100.7');
+  });
+
+  it('straight to the origin: the connection itself, whatever the client claims', async () => {
+    // A client at 203.0.113.5 sends a fake CF-Connecting-IP; IIS wrote its real address.
+    expect(
+      await ipFor({
+        'x-forwarded-for': '203.0.113.5',
+        'cf-connecting-ip': '1.2.3.4',
+      }),
+    ).toBe('203.0.113.5');
+  });
+
+  it('drops a port the proxy may append, on both paths', async () => {
+    // If HttpPlatformHandler adds its own "address:port" hop after IIS's rule.
+    expect(
+      await ipFor({
+        'x-forwarded-for': '203.0.113.5, 203.0.113.5:54321',
+        'cf-connecting-ip': '1.2.3.4',
+      }),
+    ).toBe('203.0.113.5');
+    expect(
+      await ipFor({
+        'x-forwarded-for': '162.158.10.20, 162.158.10.20:443',
+        'cf-connecting-ip': '198.51.100.7',
+      }),
+    ).toBe('198.51.100.7');
+  });
+
+  it('from the server itself (warm-up, health check): 127.0.0.1', async () => {
+    const ip = await ipFor({ 'x-forwarded-for': '127.0.0.1' });
+    expect(['127.0.0.1', '::ffff:127.0.0.1']).toContain(ip);
   });
 });
 

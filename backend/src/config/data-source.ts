@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import { DataSource } from 'typeorm';
 import { config as loadEnv } from 'dotenv';
 
-loadEnv();
+loadEnv({ path: process.env.ENV_FILE || '.env' });
 
 /**
  * Standalone DataSource used by the TypeORM CLI (migration generate/run/revert).

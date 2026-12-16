@@ -42,6 +42,6 @@ bash scripts/test-integration.sh             # full live suite (backend + fronte
 
 - [`CLAUDE.md`](CLAUDE.md): architecture, entities, the full API surface and
   security model
-- [`docs/OPS.md`](docs/OPS.md): deployment, email, Sentry, backups and the
-  migration runbook
+- [`docs/OPS.md`](docs/OPS.md): how it runs on the server (IIS +
+  HttpPlatformHandler), go-live, updates and rollback, the visitor-IP test, email, Sentry
 - [`docs/design/`](docs/design/): the original design spec and colour palettes

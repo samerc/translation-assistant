@@ -36,8 +36,9 @@ yarn-error.log*
 # Docker
 docker-compose.override.yml
 
-# Uploads
+# App data in development (DATA_DIR unset: uploads/ and tmp/ in the working folder)
 uploads/
+tmp/
 
 # Coverage
 coverage/
