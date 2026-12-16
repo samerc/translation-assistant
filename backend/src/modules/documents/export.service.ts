@@ -27,6 +27,7 @@ import {
 import { Document } from './entities/document.entity.js';
 import { Template } from '../templates/entities/template.entity.js';
 import { Language } from '../settings/entities/language.entity.js';
+import { tmpDir } from '../../common/utils/data-dir.js';
 
 interface LayoutBlock {
   id: string;
@@ -304,7 +305,7 @@ export class ExportService {
     }
 
     const outputBuffer = docx.getZip().generate({ type: 'nodebuffer' });
-    const outputDir = join(process.cwd(), 'uploads', 'exports');
+    const outputDir = tmpDir('exports');
     if (!existsSync(outputDir)) mkdirSync(outputDir, { recursive: true });
 
     const fileName = `${doc.template.name.replace(/[^a-zA-Z0-9]/g, '_')}_${randomUUID().slice(0, 8)}.docx`;
@@ -521,7 +522,7 @@ export class ExportService {
     });
 
     const buffer = await Packer.toBuffer(docxDoc);
-    const outputDir = join(process.cwd(), 'uploads', 'exports');
+    const outputDir = tmpDir('exports');
     if (!existsSync(outputDir)) mkdirSync(outputDir, { recursive: true });
 
     const fileName = `${doc.template.name.replace(/[^a-zA-Z0-9]/g, '_')}_${randomUUID().slice(0, 8)}.docx`;

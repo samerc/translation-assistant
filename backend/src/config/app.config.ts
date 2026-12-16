@@ -27,6 +27,5 @@ export const appConfig = () => ({
   },
   upload: {
     maxSizeMb: parseInt(process.env.UPLOAD_MAX_SIZE_MB || '5', 10),
-    destination: process.env.UPLOAD_DEST || './uploads',
   },
 });

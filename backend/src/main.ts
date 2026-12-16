@@ -68,7 +68,9 @@ async function bootstrap() {
   await seed(dataSource);
 
   const port = process.env.PORT || 3005;
-  await app.listen(port);
+  // HOST=127.0.0.1 on the server: only IIS (HttpPlatformHandler) talks to us.
+  if (process.env.HOST) await app.listen(port, process.env.HOST);
+  else await app.listen(port);
   console.log(`Backend running on http://localhost:${port}/api`);
 }
 // Unhandled rejection still crashes the process (intended: fail fast on boot errors).

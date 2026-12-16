@@ -10,7 +10,6 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, IsNull, LessThanOrEqual, Repository } from 'typeorm';
 import { rm } from 'fs/promises';
-import { join } from 'path';
 import { Tenant } from '../tenants/entities/tenant.entity.js';
 import { TenantSettings } from '../tenants/entities/tenant-settings.entity.js';
 import { TenantsService } from '../tenants/tenants.service.js';
@@ -32,6 +31,7 @@ import { SettingsService } from '../settings/settings.service.js';
 import { AuthService } from '../auth/auth.service.js';
 import { MailService } from '../mail/mail.service.js';
 import { ROLE_ADMIN, ROLE_PLATFORM_ADMIN } from '../../common/tenancy/roles.js';
+import { uploadsDir } from '../../common/utils/data-dir.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -309,7 +309,7 @@ export class TenantDeletionService {
       await m.delete(Tenant, tenantId);
     });
     // Files only after the rows are gone (a failed transaction keeps both).
-    await rm(join(process.cwd(), 'uploads', tenantId), {
+    await rm(uploadsDir(tenantId), {
       recursive: true,
       force: true,
     }).catch((err: unknown) =>
