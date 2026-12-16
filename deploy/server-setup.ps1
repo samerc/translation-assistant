@@ -41,7 +41,8 @@ $Node = 'C:\Program Files\nodejs\node.exe'
 
 function Say($m, $c = 'Gray') { Write-Host $m -ForegroundColor $c }
 function Fail($m) { Write-Host $m -ForegroundColor Red; exit 1 }
-function Icacls([string[]]$a) { & icacls @a | Out-Null; if ($LASTEXITCODE) { throw "icacls $($a -join ' ') failed" } }
+# Not named Icacls: PowerShell ignores case, and the function would call itself instead of icacls.exe.
+function Set-Rights([string[]]$a) { & icacls.exe @a | Out-Null; if ($LASTEXITCODE) { throw "icacls $($a -join ' ') failed" } }
 
 # --- 1. prerequisites -------------------------------------------------------------
 Say '1. Checking the prerequisites' Cyan
@@ -69,8 +70,8 @@ $folders = 'releases', 'config', 'backups\db', 'state', 'deploy-logs',
            'data\uploads', 'data\tmp', 'data\logs\api', 'data\logs\web'
 foreach ($f in $folders) { New-Item -ItemType Directory -Force -Path "$Root\$f" | Out-Null }
 # SYSTEM and Administrators only (by SID), for the whole tree; nothing for Users.
-Icacls @($Root, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F')
-Icacls @($Root, '/reset', '/T', '/C', '/Q')      # children: inherit the lock only
+Set-Rights @($Root, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F')
+Set-Rights @($Root, '/reset', '/T', '/C', '/Q')      # children: inherit the lock only
 Say '   locked: SYSTEM and Administrators full, nothing for anyone else'
 
 # --- 3. app pools ----------------------------------------------------------------------
@@ -90,13 +91,13 @@ foreach ($p in $WebPool, $ApiPool) {
     Say "   $p : No Managed Code, always running, no idle stop, no periodic recycle"
 }
 $web = "IIS AppPool\$WebPool"; $api = "IIS AppPool\$ApiPool"
-Icacls @("$Root\releases", '/grant', "${web}:(OI)(CI)RX", "${api}:(OI)(CI)RX")
-Icacls @("$Root\data\logs\web", '/grant', "${web}:(OI)(CI)M")
-foreach ($d in 'data\uploads', 'data\tmp', 'data\logs\api') { Icacls @("$Root\$d", '/grant', "${api}:(OI)(CI)M") }
+Set-Rights @("$Root\releases", '/grant', "${web}:(OI)(CI)RX", "${api}:(OI)(CI)RX")
+Set-Rights @("$Root\data\logs\web", '/grant', "${web}:(OI)(CI)M")
+foreach ($d in 'data\uploads', 'data\tmp', 'data\logs\api') { Set-Rights @("$Root\$d", '/grant', "${api}:(OI)(CI)M") }
 # Next.js writes its page cache inside its own build (.next): change rights there, per release.
 Get-ChildItem "$Root\releases" -Directory | ForEach-Object {
     $next = Join-Path $_.FullName 'frontend\.next'
-    if (Test-Path $next) { Icacls @($next, '/grant', "${web}:(OI)(CI)M") }
+    if (Test-Path $next) { Set-Rights @($next, '/grant', "${web}:(OI)(CI)M") }
 }
 Say "   $WebPool : read releases, change data\logs\web"
 Say "   $ApiPool : read releases, change data\uploads, data\tmp, data\logs\api"
@@ -136,7 +137,7 @@ DATA_DIR=$Root\data
 } else {
     Say "   $envFile is already there (left as it is)"
 }
-Icacls @($envFile, '/inheritance:r', '/grant:r', '*S-1-5-18:F', '*S-1-5-32-544:F', "${api}:R")
+Set-Rights @($envFile, '/inheritance:r', '/grant:r', '*S-1-5-18:F', '*S-1-5-32-544:F', "${api}:R")
 Say "   rights: SYSTEM and Administrators full, $ApiPool read"
 
 $buildEnv = "$Root\config\frontend-build.env"
@@ -163,8 +164,11 @@ if (-not (Test-Path $current)) {
     New-Item -ItemType Junction -Path $current -Target $ph | Out-Null
     Say "   $current -> placeholder (until the first update)"
 }
-# The pools read the live release through this link: rights on the link itself too.
-Icacls @($current, '/grant', "${web}:RX", "${api}:RX")
+# The pools read the live release through this link: rights on the release it points
+# to, and on the link itself (/L; not fatal if Windows refuses it for a junction).
+Set-Rights @($current, '/grant', "${web}:RX", "${api}:RX")
+& icacls.exe $current /L /grant "${web}:RX" "${api}:RX" | Out-Null
+if ($LASTEXITCODE) { Say '   note: rights on the link itself not set (the release has them)' Yellow }
 
 # --- 4. the IIS site ---------------------------------------------------------------------
 Say '5. IIS site' Cyan

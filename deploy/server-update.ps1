@@ -52,8 +52,9 @@ function Run([string]$what, [scriptblock]$cmd) {
 }
 # The pools read the release through the link: they need rights on the link itself too.
 function Grant-Link {
-    & icacls $Current /grant 'IIS AppPool\TranslationAssistant:RX' 'IIS AppPool\TranslationAssistantApi:RX' | Out-Null
-    if ($LASTEXITCODE) { Say '   WARNING: could not give the app pools rights on the current link' Yellow }
+    & icacls.exe $Current /grant 'IIS AppPool\TranslationAssistant:RX' 'IIS AppPool\TranslationAssistantApi:RX' | Out-Null
+    if ($LASTEXITCODE) { Say '   WARNING: could not give the app pools rights on the current release' Yellow }
+    & icacls.exe $Current /L /grant 'IIS AppPool\TranslationAssistant:RX' 'IIS AppPool\TranslationAssistantApi:RX' | Out-Null
     $global:LASTEXITCODE = 0
 }
 function LiveTarget { if (Test-Path $Current) { (Get-Item $Current).Target | Select-Object -First 1 } }
@@ -182,7 +183,7 @@ if (Test-Path "$Repo\frontend\public") { Copy-Tree "$Repo\frontend\public" "$rel
 Copy-Item "$Repo\deploy\iis\web.frontend.config" "$release\frontend\web.config"
 if (-not (Test-Path "$release\frontend\server.js") -or -not (Test-Path "$release\backend\dist\src\main.js")) { Fail '   the release is incomplete (server.js / main.js missing).' }
 # Next.js writes its page cache inside .next: the frontend's pool may change that folder only.
-& icacls "$release\frontend\.next" /grant "${WebPool}:(OI)(CI)M" | Out-Null
+& icacls.exe "$release\frontend\.next" /grant "${WebPool}:(OI)(CI)M" | Out-Null
 if ($LASTEXITCODE) { Fail '   could not give the frontend pool rights on .next' }
 Set-Content "$release\RELEASE.txt" "$sha $Stamp $Branch"
 Say '   ready' Green
