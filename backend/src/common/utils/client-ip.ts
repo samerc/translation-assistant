@@ -80,13 +80,30 @@ export function cloudflareClientIp(req: Request): string | null {
   return normalizeIp(Array.isArray(cf) ? cf[0] : cf);
 }
 
-/** Express middleware: makes req.ip / req.ips the Cloudflare visitor IP. */
+/**
+ * The client's IP for a request that came through the local proxy (IIS): the
+ * Cloudflare visitor when the proxy's last hop is Cloudflare, else that last hop
+ * itself — the connection IIS saw (its rule replaces X-Forwarded-For with
+ * REMOTE_ADDR). Ports are dropped ("203.0.113.5:54321" → "203.0.113.5"), so a
+ * proxy that appends its own "address:port" hop can't give every connection a
+ * new rate-limit key. Null for requests that didn't come through the local proxy.
+ */
+export function proxiedClientIp(req: Request): string | null {
+  if (!isLoopback(normalizeIp(req.socket?.remoteAddress))) return null;
+  const cf = cloudflareClientIp(req);
+  if (cf) return cf;
+  const xff = req.headers['x-forwarded-for'];
+  const hops = (Array.isArray(xff) ? xff.join(',') : xff || '').split(',');
+  return normalizeIp(hops[hops.length - 1]);
+}
+
+/** Express middleware: makes req.ip / req.ips the visitor IP (see proxiedClientIp). */
 export function cloudflareClientIpMiddleware(
   req: Request,
   _res: Response,
   next: NextFunction,
 ): void {
-  const ip = cloudflareClientIp(req);
+  const ip = proxiedClientIp(req);
   if (ip) {
     Object.defineProperty(req, 'ip', { value: ip, configurable: true });
     Object.defineProperty(req, 'ips', { value: [ip], configurable: true });

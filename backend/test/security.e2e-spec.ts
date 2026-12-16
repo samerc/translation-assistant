@@ -1367,6 +1367,22 @@ describe('Client IP on the server (IIS + HttpPlatformHandler)', () => {
     ).toBe('203.0.113.5');
   });
 
+  it('drops a port the proxy may append, on both paths', async () => {
+    // If HttpPlatformHandler adds its own "address:port" hop after IIS's rule.
+    expect(
+      await ipFor({
+        'x-forwarded-for': '203.0.113.5, 203.0.113.5:54321',
+        'cf-connecting-ip': '1.2.3.4',
+      }),
+    ).toBe('203.0.113.5');
+    expect(
+      await ipFor({
+        'x-forwarded-for': '162.158.10.20, 162.158.10.20:443',
+        'cf-connecting-ip': '198.51.100.7',
+      }),
+    ).toBe('198.51.100.7');
+  });
+
   it('from the server itself (warm-up, health check): 127.0.0.1', async () => {
     const ip = await ipFor({ 'x-forwarded-for': '127.0.0.1' });
     expect(['127.0.0.1', '::ffff:127.0.0.1']).toContain(ip);
