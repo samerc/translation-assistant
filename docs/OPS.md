@@ -50,7 +50,7 @@ on the server as Administrator; nothing secret goes on a command line or into gi
    ```
 2. **Set up** (folders and rights, app pools, the site and `/api`, the X-Forwarded-For
    permission, `config\backend.env` with a new `JWT_SECRET`, the https binding via
-   `C:\vps-admin\vps_cf_origin.ps1 -UseExisting`; installs IIS Application
+   `C:\vps-admin\sites\vps_cf_origin.ps1 -UseExisting`; installs IIS Application
    Initialization if it's missing, which `preloadEnabled` needs):
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File C:\inetpub\www\translate\repo\deploy\server-setup.ps1
@@ -82,8 +82,8 @@ on the server as Administrator; nothing secret goes on a command line or into gi
      ```
    - files: the restored rows of the old test data (Word templates, passport copies, job
      files) point at the old server's folders, which are gone; re-upload or delete them.
-7. **Then:** `C:\vps-admin\vps_warmup.ps1 -Install` (the start-up warm-up includes the
-   site) and `C:\vps-admin\cert_check.ps1`.
+7. **Then:** `C:\vps-admin\server\vps_warmup.ps1 -Install` (the start-up warm-up includes the
+   site) and `C:\vps-admin\server\cert_check.ps1`.
 
 ## The visitor's IP
 
