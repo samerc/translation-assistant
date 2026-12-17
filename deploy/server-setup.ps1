@@ -22,7 +22,7 @@
     6. config\backend.env from a template with a new random JWT_SECRET (never shown).
        You paste DB_PASSWORD into it yourself (Notepad as admin);
     7. the https binding with the *.fancyshark.com Cloudflare Origin Certificate
-       (C:\vps-admin\vps_cf_origin.ps1 -UseExisting).
+       (C:\vps-admin\sites\vps_cf_origin.ps1 -UseExisting).
   It never prints a secret and puts none on a command line.
 #>
 #Requires -RunAsAdministrator
@@ -202,9 +202,9 @@ Say '6. Certificate' Cyan
 $https = Get-WebBinding -Name $Site -Protocol https -ErrorAction SilentlyContinue
 if ($https) { Say '   an https binding is already there' }
 elseif ($SkipCertificate) { Say '   skipped (-SkipCertificate)' Yellow }
-elseif (Test-Path 'C:\vps-admin\vps_cf_origin.ps1') {
-    & 'C:\vps-admin\vps_cf_origin.ps1' -Site $Site -Hosts $HostName -UseExisting
-} else { Say '   C:\vps-admin\vps_cf_origin.ps1 not found: add the https binding with it later.' Yellow }
+elseif (Test-Path 'C:\vps-admin\sites\vps_cf_origin.ps1') {
+    & 'C:\vps-admin\sites\vps_cf_origin.ps1' -Site $Site -Hosts $HostName -UseExisting
+} else { Say '   C:\vps-admin\sites\vps_cf_origin.ps1 not found: add the https binding with it later.' Yellow }
 
 Say ''
 Say 'Done. Next:' Green
